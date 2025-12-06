@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>oI.</title>
+  <style>
+    :root{--w:100vw;--h:100vh}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial;background:#111;color:#fff;overflow:hidden}
+    #game{position:relative;width:100%;height:100vh;background:#7ec0ee url('fundo.png') center bottom/cover no-repeat;}
+    #world{position:absolute;left:0;top:0;height:100%;width:3200px;pointer-events:none;will-change:transform}
+    .ground{position:absolute;left:0;right:0;bottom:0;height:140px;background:linear-gradient(#6b4,#4b3);opacity:0}
+
+    /* gato (um pouco mais para baixo) */
+    #cat{position:absolute;bottom:120px;left:120px;width:120px;height:120px;transform-origin:center center;pointer-events:none;z-index:25;transition:bottom 0.12s linear, transform 0.12s linear}
+    #cat img{width:100%;height:100%;display:block;user-select:none}
+
+    /* personagens (um pouco mais para baixo) */
+    .npc{position:absolute;bottom:120px;width:120px;height:120px;pointer-events:auto;z-index:20}
+    .npc img{width:100%;height:100%}
+
+    /* HUD / joystick */
+    #hud{position:fixed;left:0;right:0;top:0;bottom:0;pointer-events:none}
+    #musicBtn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;pointer-events:auto;padding:14px 22px;border-radius:12px;background:rgba(255,255,255,0.95);color:#111;font-weight:700}
+    #musicBtn.hidden{display:none}
+    #joy{position:fixed;left:20px;bottom:20px;width:120px;height:120px;border-radius:999px;background:rgba(0,0,0,0.15);pointer-events:auto;z-index:30;touch-action:none}
+    #joy .knob{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,0.9)}
+
+    /* modal diálogo - ajustado para não cortar no mobile */
+    .modal{
+      position:fixed;
+      left:50%;
+      top:12%;
+      transform:translateX(-50%);
+      width:88%;
+      max-width:720px;
+      background:linear-gradient(180deg, rgba(0,0,0,0.85), rgba(0,0,0,0.7));
+      border-radius:14px;
+      padding:18px;
+      box-shadow:0 10px 30px rgba(0,0,0,0.6);
+      z-index:60;
+      display:none;
+      box-sizing:border-box;
+      max-height:76vh; /* evita ultrapassar a viewport */
+      overflow:hidden;  /* o conteúdo terá scroll interno */
+    }
+    .modal .title{font-size:20px;font-weight:700;margin-bottom:6px}
+    .modal .text{
+      font-size:16px;
+      min-height:72px;
+      white-space:pre-wrap;
+      line-height:1.42;
+      overflow:auto;
+      max-height: calc(76vh - 70px); /* deixa espaço para título e close */
+      padding-right:8px;
+      box-sizing:border-box;
+      -webkit-overflow-scrolling: touch; /* smooth scroll on iOS */
+    }
+    .modal .close{position:absolute;right:12px;top:10px;background:transparent;border:none;color:#fff;font-size:20px}
+
+    /* rain overlay */
+    #rainCanvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;z-index:20}
+
+    /* fallback hole in world */
+    #hole{position:absolute;bottom:120px;width:160px;height:60px;border-radius:80px/30px;background:linear-gradient(#6b3,#3a1);display:none;z-index:15}
+
+    /* overlay hole that opens under the cat (dynamic) */
+    #holeOverlay{position:absolute;width:180px;height:70px;border-radius:90px/35px;background:radial-gradient(ellipse at center, rgba(0,0,0,0.65), rgba(0,0,0,0.95));display:none;z-index:22;pointer-events:none;transform:translateX(-50%);transition:transform 220ms, opacity 180ms}
+
+    /* imagem do buraco que você colocará (inicialmente escondida) */
+    #realHole{position:absolute;display:none;z-index:32;pointer-events:none;width:180px;height:auto;transform:translateX(-50%)}
+
+    /* button after fall */
+    #whatBtn{position:fixed;left:50%;bottom:40%;transform:translateX(-50%);padding:12px 18px;border-radius:10px;background:#222;color:#fff;border:2px solid #fff;z-index:70;display:none;font-weight:700}
+
+    @media (max-width:600px){
+      #cat{width:90px;height:90px;bottom:100px}
+      .modal{top:8%; width:94%;}
+      .modal .text{max-height: calc(86vh - 70px);}
+    }
+  </style>
+</head>
+<body>
+  <div id="game">
+    <div id="world">
+      <!-- NPCs spaced along x axis -->
+      <div id="violet" class="npc" style="left:900px"><img src="violet.png" alt="Violet"></div>
+      <div id="nathaniel" class="npc" style="left:1500px"><img src="nathaniel.png" alt="Nathaniel"></div>
+      <div id="elodie" class="npc" style="left:1900px"><img src="elodie.png" alt="Elodie"></div>
+      <div id="kan" class="npc" style="left:2300px"><img src="kan.png" alt="Kan"></div>
+      <div id="lottie" class="npc" style="left:2600px"><img src="lottie.png" alt="Lottie"></div>
+      <!-- fallback hole -->
+      <div id="hole" style="left:2820px"></div>
+    </div>
+
+    <div class="ground"></div>
+
+    <!-- imagem inicial do gatinho: gato.png (parado) -->
+    <div id="cat"><img id="catImg" src="gato.png" alt="cat"></div>
+
+    <!-- imagem do buraco real (coloque buraco.png na pasta) -->
+    <img id="realHole" src="buraco.png" alt="buraco">
+
+    <!-- hole overlay (abre sob o gato dinamicamente) -->
+    <div id="holeOverlay" aria-hidden="true"></div>
+
+    <canvas id="rainCanvas"></canvas>
+
+    <div id="hud">
+      <button id="musicBtn">Ativar som</button>
+      <div id="joy"><div class="knob"></div></div>
+    </div>
+
+    <div class="modal" id="dialogModal">
+      <button class="close" id="modalClose">✕</button>
+      <div class="title" id="modalTitle">Nome</div>
+      <div class="text" id="modalText"></div>
+    </div>
+
+    <button id="whatBtn">O que houve?</button>
+  </div>
+
+  <audio id="bgAudio" loop src="musica1.mp3"></audio>
+
+  <script>
+  /* ================== Element refs ================== */
+  const cat = document.getElementById('cat');
+  const catImg = document.getElementById('catImg');
+  const world = document.getElementById('world');
+  const musicBtn = document.getElementById('musicBtn');
+  const bgAudio = document.getElementById('bgAudio');
+  const joy = document.getElementById('joy');
+  const knob = joy.querySelector('.knob');
+  const modal = document.getElementById('dialogModal');
+  const modalTitle = document.getElementById('modalTitle');
+  const modalText = document.getElementById('modalText');
+  const modalClose = document.getElementById('modalClose');
+  const rainCanvas = document.getElementById('rainCanvas');
+  const whatBtn = document.getElementById('whatBtn');
+  const hole = document.getElementById('hole'); // fallback
+  const holeOverlay = document.getElementById('holeOverlay');
+  const realHole = document.getElementById('realHole');
+
+  /* ================== World sizing ================== */
+  let worldWidth = Math.max(world.scrollWidth, 3200);
+  function updateWorldWidth(){ worldWidth = Math.max(world.scrollWidth, 3200); }
+  window.addEventListener('resize', updateWorldWidth);
+
+  /* ================== Movement state ================== */
+  let worldX = 0;
+  let speed = 0; // -1..1
+  let facing = 'right';
+  let walking = false;
+  let movementLocked = false;
+  let falling = false;
+
+  /* ================== NPCs (order & default text) ================== */
+  const npcsOrder = [
+    {id:'violet', name:'Violet', text:'Oi. Você pode até ter tido alguns questionamentos sobre mim porque já fomos mais próximas, mas a verdade é que, de um jeito inesperado, tudo vindo de você fez o meu ano melhor, fez-se como algo que nunca esperei acontecer, mesmo que fosse um longo periodo quando nos reencontramos. De repente, você se tornou alguém extraordinária, mais do que uma amiga na verdade e foi de uma maneira inesperada. Eu na verdade me arrependo de ter perdido esse contato com você, mas eu arrisco em dizer que você transformou meu ano quando eu enfrentava muitos problemas pessoais. Você é acolhedora, é alguém que eu posso contar por aqui, e no meu ano de um jeito que eu nem imaginava ser possível alguém que eu pudesse me aproximar de novo assim e mostrou que, mesmo quando muitas coisas surgem pelo caminho, ainda existe alguém em quem posso confiar de verdade. '},
+    {id:'nathaniel', name:'Nathaniel', text:'Eu nunca pensei que seria próximo, na verdade eu te conheci por uma segunda pessoa. Mas pude descobrir alguém que me levou um pouco além na forma de pensar, alguém que literalmente faz perceber por muitos pontos e outros minhas próprias atitudes. Acho que faz tempo desde a última vez que escrevi pra alguém assim dessa forma, mas eu arrisco dizer que você é uma excessão e tanto da qual eu espero sempre ver em minha caminhada, por mais distante que eu possa estar. Você é realmente alguém interessante e já tinha essa impressão muito antes. Espero te ver de novo e de novo.'},
+    {id:'elodie', name:'Elodie', text:'Pouquissimo tempo. Em pouquissimo tempo você apareceu aqui de uma maneira inusitada. E pode apostar... obrigado por me aguentar. Obrigado por ser uma ótima conselheira, obrigado por nada verdade até ser atenciosa quando na verdade você mais precisava. Obrigado por todo o acolhimento que você me deu, obrigado por... existir. Obrigado por ser uma linda passagem em minha vida.'},
+    {id:'kan', name:'Kan', text:'Tudo bem que eu sou como o cometa Harley, e apareço de vez em quando mas eu posso dizer ocm certeza que você é tão especial quanto a minha chegada. Eu sempre te vi realmente como alguém que podia contar, diferente de tantas outras nesse nicho que literalmente não são nada. Obrigado por ser esse alguém tão especial.'},
+    {id:'lottie', name:'Lottie', text:' Eu só queria dizer que eu te considero mais do que uma melhor amiga. Você de longe foi alguém que demonstrou ser além. E posso te dizer? A sua lealdade é mais do que tudo pra mim, você é uma figura que inclusive já vi ser pouco presente em minha vida. E eu só tenho a agradecer 2025 por você estar aqui comigo.'}
+  ];
+
+  /* ================== Joystick handling (robusto) ================== */
+  let dragging=false, joyCenter=null, activePointer=null;
+  function startDrag(evt){
+    evt.preventDefault();
+    if(movementLocked) return;
+    dragging=true;
+    activePointer = evt.pointerId;
+    try{ joy.setPointerCapture(activePointer); }catch(e){}
+    const r = joy.getBoundingClientRect();
+    joyCenter = { x: r.left + r.width/2,y: r.top + r.height/2};
+  }
+  function endDrag(evt){
+    try{
+      if(evt && evt.pointerId !== activePointer) {
+        // ignore other pointers
+      } else {
+        if(activePointer != null) try{ joy.releasePointerCapture(activePointer); }catch(e){}
+        dragging=false; activePointer=null;
+        knob.style.transform = 'translate(-50%,-50%)';
+        speed = 0; walking = false; updateCatSprite();
+      }
+    }catch(e){
+      dragging=false; activePointer=null; knob.style.transform = 'translate(-50%,-50%)'; speed=0; walking=false; updateCatSprite();
+    }
+  }
+  function onDrag(evt){
+    if(!dragging) return;
+    if(evt.pointerId !== activePointer) return;
+    const dx = evt.clientX-joyCenter.x;
+    const max=40;
+    const c=Math.max(-max,Math.min(max,dx));
+    knob.style.transform=`translate(calc(-50% + ${c}px), -50%)`;
+    speed = c/max;
+    walking = Math.abs(speed) > 0.05;
+    facing = (speed < 0) ? 'left' : (speed > 0 ? 'right' : facing);
+    updateCatSprite();
+  }
+
+  joy.addEventListener("pointerdown",startDrag);
+  joy.addEventListener("pointermove",onDrag);
+  joy.addEventListener("pointerup",endDrag);
+  joy.addEventListener("pointercancel",endDrag);
+
+  window.addEventListener("pointermove",onDrag);
+  window.addEventListener("pointerup",endDrag);
+  window.addEventListener("lostpointercapture", (e)=>{ if(e.pointerId === activePointer) endDrag(e); });
+
+  /* ================== Keyboard controls (desktop) ================== */
+  const keys = {};
+  window.addEventListener('keydown', e=>{
+    if(movementLocked) return;
+    if(e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+    if(e.key === 'ArrowLeft'  || e.key === 'a') keys.left  = true;
+  });
+  window.addEventListener('keyup', e=>{
+    if(e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+    if(e.key === 'ArrowLeft'  || e.key === 'a') keys.left  = false;
+  });
+
+  function updateInputs(){
+    if(movementLocked) { speed = 0; walking = false; updateCatSprite(); return; }
+    if(!dragging){
+      if(keys.right && !keys.left){ speed = 1; walking = true; facing = 'right'; }
+      else if(keys.left && !keys.right){ speed = -1; walking = true; facing = 'left'; }
+      else { speed = 0; walking = false; }
+    }
+    updateCatSprite();
+  }
+
+  /* ================== SPRITES ================== */
+  let isInScaredHover = false; // evita sobrepor sprite durante hover
+  function updateCatSprite(){
+    if(falling) return; // durante queda, not overwrite
+    if(walking){
+      catImg.src = 'gatogif.gif';
+    } else {
+      if(isInScaredHover) return;
+      catImg.src = 'gato.png';
+    }
+    cat.style.transform = (facing === 'left') ? 'scaleX(-1)' : 'scaleX(1)';
+  }
+
+  /* ================== Modal typing effect & marking NPCs as spoken ================== */
+  let typingTimer = null;
+  const TYPE_INTERVAL = 45; // **SLOWER** typing (ms per char)
+  function showDialog(name, fullText, npcId){
+    // mark npc as spoken in DOM if npcId passed
+    if(npcId){
+      const el = document.getElementById(npcId);
+      if(el) el.dataset.spoken = 'true';
+    }
+
+    modalTitle.textContent = name;
+    modalText.textContent = '';
+    modal.style.display = 'block';
+    modal.focus();
+    modalText.scrollTop = 0;
+    let i = 0;
+    if(typingTimer) clearInterval(typingTimer);
+    typingTimer = setInterval(()=>{
+      if(i < fullText.length){
+        modalText.textContent += fullText[i++] || '';
+        modalText.scrollTop = modalText.scrollHeight; // keep scroll at bottom while typing
+      } else {
+        clearInterval(typingTimer);
+        typingTimer = null;
+      }
+    }, TYPE_INTERVAL);
+  }
+  modalClose.addEventListener('click', ()=>{
+    modal.style.display = 'none';
+    if(typingTimer){ clearInterval(typingTimer); typingTimer = null; }
+    checkAllSpokenAndMaybeUnlock();
+  });
+
+  /* ================== Interaction detection (proximidade + clicks) ================== */
+  function tryInteract(){
+    for(const n of npcsOrder){
+      const el = document.getElementById(n.id);
+      if(!el) continue;
+      // If already spoken, skip
+      if(el.dataset.spoken === 'true') continue;
+      const elRect = el.getBoundingClientRect();
+      const catRect = cat.getBoundingClientRect();
+      const dx = Math.abs((elRect.left + elRect.width/2) - (catRect.left + catRect.width/2));
+      if(dx < 100){
+        // open dialog and mark spoken
+        el.dataset.spoken = 'true';
+        showDialog(n.name, n.text, n.id);
+        return true;
+      }
+    }
+    return false;
+  }
+  // click on NPCs still opens dialog and marks them
+  document.querySelectorAll('.npc').forEach(el=>{
+    el.addEventListener('click', ()=>{
+      const id = el.id;
+      const n = npcsOrder.find(x => x.id === id);
+      if(n && el.dataset.spoken !== 'true'){
+        el.dataset.spoken = 'true';
+        showDialog(n.name, n.text, id);
+      } else if(n && el.dataset.spoken === 'true'){
+        // already spoken — optionally reopen dialog without re-marking
+        showDialog(n.name, n.text, id);
+      }
+    });
+  });
+
+  /* ================== Rain effect (unchanged) ================== */
+  let rainActive=false; const rc = rainCanvas; let rctx=null; let drops=[];
+  function startRain(){
+    rainActive = true;
+    rc.style.display = 'block';
+    rc.width = window.innerWidth; rc.height = window.innerHeight;
+    rctx = rc.getContext('2d');
+    drops = [];
+    for(let i=0;i<220;i++) drops.push({x:Math.random()*rc.width, y:Math.random()*rc.height, length:6+Math.random()*18, spd:4+Math.random()*8});
+    animateRain();
+  }
+  function stopRain(){ rainActive = false; rc.style.display = 'none'; }
+  function animateRain(){
+    if(!rainActive) return;
+    rctx.clearRect(0,0,rc.width,rc.height);
+    rctx.globalAlpha = 0.7;
+    for(const d of drops){
+      rctx.beginPath();
+      rctx.moveTo(d.x, d.y);
+      rctx.lineTo(d.x, d.y + d.length);
+      rctx.lineWidth = 1;
+      rctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      rctx.stroke();
+      d.y += d.spd;
+      if(d.y > rc.height){ d.y = -20; d.x = Math.random()*rc.width; }
+    }
+    requestAnimationFrame(animateRain);
+  }
+
+  /* ================== Main loop & world scrolling ================== */
+  let last = performance.now();
+  let passedAll = false;
+  let walkingTimer = 0; // acumula tempo andando depois de ter passado por todos
+  const REQUIRED_WALK_AFTER_NPCS = 0.9; // tempo em segundos de andar após falar com todos
+  let fallScheduled = false;
+
+  function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+
+  function countSpokenNPCs(){
+    return document.querySelectorAll('.npc[data-spoken="true"]').length;
+  }
+
+  function checkAllSpokenAndMaybeUnlock(){
+    const total = npcsOrder.length;
+    const spoken = countSpokenNPCs();
+    if(spoken >= total && !passedAll){
+      passedAll = true;
+      walkingTimer = 0;
+      console.log('[DEBUG] Todas as NPCs foram faladas (detected). Ande um pouco para o buraco.');
+    }
+  }
+
+  function loop(now){
+    const dt = (now - last) / 1000; last = now;
+    updateInputs();
+
+    // check if all spoken by DOM (covers clicks and proximity)
+    if(!passedAll){
+      checkAllSpokenAndMaybeUnlock();
+    } else if(passedAll && !isInScaredHover && !falling){
+      if(walking && !movementLocked){
+        walkingTimer += dt;
+      } else {
+        walkingTimer = 0;
+      }
+      if(walkingTimer >= REQUIRED_WALK_AFTER_NPCS && !fallScheduled){
+        fallScheduled = true;
+        console.log('[DEBUG] Andou o suficiente — agendando buraco');
+        triggerHoleUnderCat();
+      }
+    }
+
+    // Safety backup: if worldX reaches near hole position, trigger hole regardless
+    const holeWorldX = 2820; // fixed location where hole is in world coords (matches CSS)
+    // compute player's virtual x position = worldX + (center offset)
+    const playerWorldX = worldX + (cat.getBoundingClientRect().left + cat.offsetWidth/2);
+    // simpler approximation: if scrolled beyond hole - 300px, allow trigger (backup)
+    if(!fallScheduled && worldX + window.innerWidth > (holeWorldX - 220) && passedAll){
+      fallScheduled = true;
+      console.log('[DEBUG] Backup: player reached hole region — agendando buraco');
+      triggerHoleUnderCat();
+    }
+
+    const moveSpeed = 260; // px/s
+    const dx = speed * moveSpeed * dt;
+    const maxWorldScroll = Math.max(0, worldWidth - window.innerWidth);
+    worldX = clamp(worldX + dx, 0, maxWorldScroll);
+    world.style.transform = `translateX(${-worldX}px)`;
+
+    // start rain when near Nathaniel (optional)
+    const nEl = document.getElementById('nathaniel');
+    if(nEl){
+      const nLeft = nEl.getBoundingClientRect().left;
+      if(nLeft < window.innerWidth - 180 && !rainActive){
+        document.getElementById('game').style.background = "#2f4f6f url('fundochuva.png') center bottom/cover no-repeat";
+        startRain();
+      }
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  /* ================== Logic to open hole directly under cat (uses your buraco.png if present) ================== */
+  function triggerHoleUnderCat(){
+    movementLocked = true;
+    speed = 0; walking = false; updateCatSprite();
+
+    const catRect = cat.getBoundingClientRect();
+    const gameRect = document.getElementById('game').getBoundingClientRect();
+    const centerXInGame = (catRect.left + catRect.width/2) - gameRect.left;
+    const holeBottom = 100; // px from bottom
+
+    // Use realHole if loaded (naturalWidth > 0), otherwise fallback to holeOverlay.
+    const realHoleAvailable = realHole && realHole.naturalWidth && realHole.naturalWidth > 4;
+    if(realHoleAvailable){
+      realHole.style.left = centerXInGame + 'px';
+      realHole.style.bottom = holeBottom + 'px';
+      realHole.style.display = 'block';
+      realHole.style.transform = 'translateX(-50%) scale(0.02)';
+      realHole.style.opacity = '1';
+      realHole.style.transition = 'transform 220ms ease, opacity 180ms';
+      requestAnimationFrame(()=> realHole.style.transform = 'translateX(-50%) scale(1)');
+    } else {
+      holeOverlay.style.left = centerXInGame + 'px';
+      holeOverlay.style.bottom = holeBottom + 'px';
+      holeOverlay.style.display = 'block';
+      holeOverlay.style.opacity = '1';
+      holeOverlay.style.transform = 'translateX(-50%) scale(0.02)';
+      requestAnimationFrame(()=> holeOverlay.style.transform = 'translateX(-50%) scale(1)');
+    }
+
+    // change cat image to scared (use cat_scared.png that you will provide)
+    isInScaredHover = true;
+    // Guard: if cat_scared not provided, keep gatogif or gato
+    (new Image()).onerror = ()=> { catImg.src = 'gato.png'; };
+    catImg.src = 'cat_scared.png';
+
+    console.log('[DEBUG] Buraco apareceu — gato assustado. Aguardando 4s antes da queda.');
+
+    setTimeout(()=>{ startFallFromHover(); }, 4000);
+  }
+
+  /* ================== Start falling animation from hover state ================== */
+  function startFallFromHover(){
+    isInScaredHover = false;
+    falling = true;
+
+    const comp = window.getComputedStyle(cat).bottom;
+    const startBottom = parseFloat(comp) || 120;
+    const fallDur = 900;
+    let t0 = performance.now();
+
+    function drop(now){
+      const p = (now - t0) / fallDur;
+      if(p >= 1){
+        cat.style.bottom = '-500px';
+        cat.style.transform = (facing === 'left' ? 'scaleX(-1)' : 'scaleX(1)');
+        holeOverlay.style.display = 'none';
+        // realHole stays visible (optional)
+        whatBtn.style.display = 'block';
+        console.log('[DEBUG] Gato caiu — botão visível');
+        return;
+      }
+      const ease = p * p;
+      cat.style.bottom = (startBottom - ease * (startBottom + 700)) + 'px';
+      cat.style.transform = (facing === 'left' ? 'scaleX(-1)' : 'scaleX(1)') + ` rotate(${ease * 90}deg)`;
+      requestAnimationFrame(drop);
+    }
+    requestAnimationFrame(drop);
+  }
+
+  /* ================== Button to escuro.html ================== */
+  whatBtn.addEventListener('click', ()=>{ location.href = 'escuro.html'; });
+
+  /* ================== Music button handling ================== */
+  musicBtn.addEventListener('click', ()=>{ bgAudio.play().catch(()=>{}); musicBtn.classList.add('hidden'); });
+  window.addEventListener('pointerdown', ()=>{ if(bgAudio.paused && musicBtn.classList.contains('hidden')) bgAudio.play().catch(()=>{}); }, {once:true});
+
+  /* ================== Click center to try interact (desktop) ================== */
+  window.addEventListener('click', (e)=>{
+    // if a modal is open, don't try interact
+    if(modal.style.display === 'block') return;
+    const cx = window.innerWidth / 2;
+    const dx = Math.abs(e.clientX - cx);
+    if(dx < 200) tryInteract();
+  });
+
+  /* ================== Init ================== */
+  updateWorldWidth();
+  updateCatSprite();
+  requestAnimationFrame(loop);
+  console.log('index.html carregado — coloque buraco.png e cat_scared.png na pasta e faça Ctrl+F5.');
+
+  </script>
+</body>
+</html>
